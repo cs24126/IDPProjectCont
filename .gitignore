@@ -1,0 +1,25 @@
+# ESP-IDF build output (including the separate Main and Sensor profiles)
+build/
+build-*/
+previous-idf-builds-*/
+managed_components/
+
+# Locally generated project configuration; commit sdkconfig.defaults and
+# sdkconfig.<profile>.defaults instead.
+sdkconfig
+sdkconfig.old
+sdkconfig.*.old
+
+# Generated firmware and compiler artifacts
+*.bin
+*.elf
+*.map
+*.o
+*.a
+
+# Python cache files
+__pycache__/
+*.py[cod]
+
+# Local editor settings can contain machine-specific SDK paths
+.vscode/

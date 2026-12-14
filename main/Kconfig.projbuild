@@ -1,0 +1,72 @@
+menu "ESP32-C6 Multi-Node IMU Configuration"
+
+    config IMU_DEVICE_ID
+        int "Device Identifier (0=Main, 1..3=Sensors)"
+        range 0 254
+        default 0
+        help
+            Unique ID for this physical device.
+
+    config IMU_ELECTION_PRIORITY
+        int "Election Priority (0-255, Higher wins)"
+        range 0 255
+        default 100
+        help
+            Configurable priority for dynamic Main election.
+
+    config BNO080_I2C_ADDR
+        hex "BNO080 I2C Address (0x4A or 0x4B)"
+        default 0x4A
+        help
+            Physical I2C address determined by breakout board ADDR jumper.
+
+    config CHARGER_STATUS_GPIO
+        int "Charger Status Input GPIO (-1 if disabled)"
+        default 2
+        help
+            Unresolved hardware signal pin. Default recommended is GPIO2.
+
+    config LED_COMMON_ANODE
+        bool "RGB LED Common Anode (Active LOW)"
+        default n
+        help
+            Check if the RGB LED is common anode (active low logic).
+
+    config PHYSIO_COMPAT_ENABLE
+        bool "Kinetism Physio_A BLE app compatibility"
+        default y
+        help
+            Advertise as "Physio_A" and stream two quaternions as ASCII CSV
+            for the Kinetism Android app. Device 0 is the upper-arm Main and
+            connects over BLE to the forearm node. The existing Python BLE
+            service is still registered and advertised.
+
+    config PHYSIO_FOREARM_DEVICE_ID
+        int "Forearm sensor node device ID"
+        range 1 3
+        default 1
+        depends on PHYSIO_COMPAT_ENABLE
+        help
+            Device ID of the sensor node whose quaternion is streamed as the
+            forearm orientation. Device 0 is always the upper arm.
+
+    config PHYSIO_STREAM_INTERVAL_MS
+        int "Physio_A CSV notification interval (ms)"
+        range 20 1000
+        default 50
+        depends on PHYSIO_COMPAT_ENABLE
+        help
+            How often the Main sends the two-quaternion CSV frame. The
+            Flutter reference firmware uses 50 ms.
+
+    config IMU_RATE_HZ
+        int "Orientation reports per second"
+        range 10 100
+        default 50
+
+    config PAIR_ERROR_US
+        int "Maximum clock uncertainty and nearest sample distance (us)"
+        range 1000 20000
+        default 5000
+
+endmenu
