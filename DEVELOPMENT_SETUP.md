@@ -8,7 +8,7 @@ Both wearable profiles currently select an 80 MHz CPU, +6 dBm default BLE transm
 
 Verified on Windows x64 build 26300 with ESP-IDF v6.1.0, RISC-V GCC 15.2.0 (esp-15.2.0_20251204), CMake 4.0.3, Ninja 1.12.1, Git 2.52.0 and ESP-IDF Python 3.14.3. The desktop app uses its own Python environment. The Windows checks ran as a non-elevated user. The host had approximately 264 GiB free at inspection. The firmware depends on IDF components, including NimBLE and FreeRTOS, and local components. There are no third-party managed firmware packages to download. Espressif supports Windows, Linux and macOS. Linux and macOS builds await verification for this project.
 
-Use Espressif Installation Manager to select v6.1.1 and the ESP32-C6 tools for the current profile build directories. On this workstation the v6.1 and v6.1.1 installations coexist. Open the v6.1.1 PowerShell terminal from EIM or dot-source its generated profile in a shell that permits local scripts. On Linux or macOS use the corresponding EIM activation shell. For a source installation with missing submodules, run `git submodule update --init --recursive` in the SDK checkout. The enclosing Kinetism workspace has no Git repository. [Espressif installation guide](https://docs.espressif.com/projects/esp-idf/en/v6.1/esp32c6/get-started/index.html)
+Use Espressif Installation Manager to select v6.1.1 and the ESP32-C6 tools for the current profile build directories. On this workstation the v6.1 and v6.1.1 installations coexist. Open the v6.1.1 PowerShell terminal from EIM or dot-source its generated profile in a shell that permits local scripts. On Linux or macOS use the corresponding EIM activation shell. For a source installation with missing submodules, run `git submodule update --init --recursive` in the SDK checkout. In the original multi-project workspace this directory is named `firmware/esp_idf`; this GitHub repository is rooted at this firmware project, while the other applications remain separate. [Espressif installation guide](https://docs.espressif.com/projects/esp-idf/en/v6.1/esp32c6/get-started/index.html)
 
 On this Windows installation the activation command in PowerShell uses the generated EIM profile.
 
@@ -45,7 +45,9 @@ If `idf.py` fails with an unset `ESP_IDF_VERSION`, reopen the EIM terminal. If a
 
 ## Build and flash
 
-Run from `firmware/esp_idf` in the activated shell.
+Run from this project directory in the activated shell. In the enclosing
+workspace it is named `firmware/esp_idf`; when this standalone GitHub
+repository is cloned, use the checkout root.
 
 ```powershell
 python build_profile.py main --clean

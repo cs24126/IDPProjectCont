@@ -1,0 +1,21 @@
+# ESP-IDF generated build directories and configuration
+build/
+build-*/
+previous-idf-builds-*/
+managed_components/
+sdkconfig
+sdkconfig.old
+sdkconfig.*.old
+
+# Local build logs and generated binaries
+*.log
+*.bin
+*.elf
+*.map
+*.o
+*.a
+
+# Local editor/Python files
+.vscode/
+__pycache__/
+*.py[cod]
