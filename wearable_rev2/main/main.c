@@ -108,6 +108,9 @@ static void imu_acquisition_task(void *pvParameters)
                            .rst_pin = BNO080_DEFAULT_RST_PIN,
                            .i2c_freq_hz = BNO080_BUS_HZ,
                            .notification_task = xTaskGetCurrentTaskHandle()};
+    ESP_LOGI(TAG, "Board V2 role=%s ID=%u IMU=%dHz SCL=%d SDA=%d INT=%d RST=%d bus=%luHz",
+             s_active_role == ROLE_MAIN ? "MAIN" : "SENSOR", s_device_id, CONFIG_IMU_RATE_HZ,
+             cfg.scl_pin, cfg.sda_pin, cfg.int_pin, cfg.rst_pin, (unsigned long)cfg.i2c_freq_hz);
     esp_err_t rc = bno080_init(&cfg);
     if (rc == ESP_OK) {
 #if CONFIG_PHYSIO_COMPAT_ENABLE

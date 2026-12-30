@@ -24,8 +24,15 @@ if args.clean:
 subprocess.run(cmd + ["reconfigure", "build"], cwd=root, check=True)
 values = json.loads((folder / "config" / "sdkconfig.json").read_text())
 expected = {"IMU_DEVICE_ID": int(args.role == "sensor"), "IDF_TARGET": "esp32c6",
+            "IMU_RATE_HZ": 25, "PHYSIO_STREAM_INTERVAL_MS": 40, "PHYSIO_FOREARM_DEVICE_ID": 1,
+            "PAIR_ERROR_US": 5000, "BT_NIMBLE_ROLE_PERIPHERAL": True, "BT_NIMBLE_GATT_SERVER": True,
+            "BT_NIMBLE_ROLE_CENTRAL": args.role == "main", "BT_NIMBLE_ROLE_OBSERVER": args.role == "main",
+            "COMPILER_OPTIMIZATION_SIZE": True, "COMPILER_SAVE_RESTORE_LIBCALLS": True,
+            "BT_NIMBLE_LOG_LEVEL_WARNING": True,
+            "CHARGER_STATUS_GPIO": 2,
             "LED_COMMON_ANODE": True, "PHYSIO_COMPAT_ENABLE": True, "ESP_CONSOLE_USB_SERIAL_JTAG": True}
 for key, value in expected.items():
     if values.get(key) != value:
         sys.exit(f"{key} mismatch. Regenerate with --clean before flashing.")
-print(f"Verified {args.role} image: {folder / 'esp32c6_imu_node.bin'}")
+image = folder / "esp32c6_imu_node.bin"
+print(f"Verified V1 {args.role} image: {image} ({image.stat().st_size:,} bytes)")

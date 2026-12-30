@@ -21,6 +21,8 @@ revision 2. Each folder has its own `build_profile.py`, profile defaults and
 build directories; run build and flash commands from the matching folder. The
 profiles in either project are Main (device ID 0) and Sensor (device ID 1).
 
+Each Main can connect to a Sensor of either revision. Use one active pair at a time. See [mixed hardware setup and diagnostics](DEVELOPMENT_SETUP.md#mixing-hardware-revisions).
+
 ## Original firmware / Version 1 development setup
 
 For two boards wired to the Original pinout, use one checkout of this project

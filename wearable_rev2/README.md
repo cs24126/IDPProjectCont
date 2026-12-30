@@ -1,5 +1,7 @@
 # Wearable revision 2 (separate ESP-IDF project)
 
+Both V2 roles compile the [shared BLE implementation](../components/ble/ble_network.c) from the parent project. See [mixed hardware setup and diagnostics](../DEVELOPMENT_SETUP.md#mixing-hardware-revisions).
+
 > **FLASHING WARNING:** This directory is firmware **Version 2**. The Original
 > firmware / Version 1 is at the repository root. Do not use the root build
 > profile or Version 1 binary on a revision 2 board, or vice versa. The board
@@ -14,6 +16,8 @@ CPU, +6 dBm BLE transmit power, common-anode LEDs, and USB Serial/JTAG.
 For the Original firmware / Version 1, use the repository-root
 [`DEVELOPMENT_SETUP.md`](../DEVELOPMENT_SETUP.md). That guide's build commands
 and pin information are for Version 1 only; the revision 2 commands are below.
+
+The build helper reports the application size in bytes. See [image size and older build settings](../DEVELOPMENT_SETUP.md#image-size) if a profile needs to be regenerated.
 
 ## Revision 2 hardware pinout
 

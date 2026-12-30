@@ -1,6 +1,7 @@
 #include "sh2_rotation.h"
 #include "led_level.h"
 #include "stream_diagnostics.h"
+#include "../components/ble/peer_session.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -30,6 +31,53 @@ static void reports_and_csv(void)
     assert(tracking_csv(csv, sizeof(csv), sample, &zero) < 0);
     assert(tracking_csv(csv, sizeof(csv), zero, NULL) < 0);
     assert(!tracking_normalize(&zero));
+}
+
+static void forearm_session(void)
+{
+    const uint8_t sensor_name[] = "PHYS_N1";
+    assert(peer_name_matches(sensor_name, sizeof(sensor_name) - 1, 1));
+    assert(!peer_name_matches(NULL, 0, 1));
+    assert(!peer_name_matches(sensor_name, sizeof(sensor_name) - 1, 2));
+    assert(!peer_name_matches(sensor_name, sizeof(sensor_name), 1));
+
+    peer_session_t peer = {.connected_us = 1000};
+    time_sync_packet_t probe;
+    assert(!peer_make_probe(&peer, 1, 2000, &probe));
+    assert(peer_timeout(&peer, 8000999) == NULL);
+    assert(!strcmp(peer_timeout(&peer, 8001000), "GATT setup timeout"));
+
+    peer.subscribed_us = 10000;
+    assert(peer_make_probe(&peer, 1, 10001, &probe));
+    assert(probe.sync_phase == 3 && probe.device_id == 1);
+    assert(!peer_make_probe(&peer, 1, 123001, &probe));
+    time_sync_packet_t reply = probe;
+    reply.sync_phase = 4;
+    reply.t2_remote_us = 4000;
+    reply.t3_remote_us = 4100;
+    assert(peer_matches_reply(&peer, &reply, 1, 20000));
+    assert(!peer_matches_reply(&peer, &reply, 2, 20000));
+    assert(!peer_matches_reply(&peer, &reply, 1, 10050));
+    assert(!peer_matches_reply(&peer, &reply, 1, 260001));
+
+    // A missed exchange permits a legacy probe, but never a stale reply.
+    assert(peer_make_probe(&peer, 1, 1010000, &probe) && probe.sync_phase == 1);
+    assert(!peer_matches_reply(&peer, &reply, 1, 1015000));
+    reply.t1_local_us = probe.t1_local_us;
+    assert(!peer_matches_reply(&peer, &reply, 1, 1015000));
+    reply.sync_phase = 2;
+    assert(peer_matches_reply(&peer, &reply, 1, 1015000));
+    peer.last_exchange_us = 1015000;
+    peer.request_us = 0;
+    assert(peer_make_probe(&peer, 1, 1123000, &probe) && probe.sync_phase == 1);
+    assert(!strcmp(peer_timeout(&peer, 6015000), "FE66 clock reply timeout"));
+    peer.last_exchange_us = 9999999;
+    assert(!strcmp(peer_timeout(&peer, 10010000), "FE62 motion timeout"));
+
+    // A replacement starts in current protocol mode with no prior timestamps.
+    peer = (peer_session_t){.connected_us = 12000000, .subscribed_us = 12010000};
+    assert(!peer_matches_reply(&peer, &reply, 1, 12011000));
+    assert(peer_make_probe(&peer, 1, 12011000, &probe) && probe.sync_phase == 3);
 }
 
 static void clock_and_pairing(void)
@@ -176,6 +224,7 @@ int main(int argc, char **argv)
     assert(!tracking_fits_att(23,47) && !tracking_fits_att(59,57));
     assert(tracking_fits_att(60,57) && tracking_fits_att(247,55));
     reports_and_csv();
+    forearm_session();
     clock_and_pairing();
     overflow();
     two_hour_stream();

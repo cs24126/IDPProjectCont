@@ -45,6 +45,22 @@ If `idf.py` fails with an unset `ESP_IDF_VERSION`, reopen the EIM terminal. If a
 
 ## Build and flash
 
+### Mixing hardware revisions
+
+Select the project by wiring and the profile by arm position. Use the V1 project for V1 hardware and the V2 project for V2 hardware. Both compile [the same BLE code](components/ble/ble_network.c). The startup line reports the board revision, role, ID, IMU pins and I²C speed. V1 uses GPIO2 as a charger input, while V2 drives it as IMU reset.
+
+For the V2 Main and V1 Sensor combination, build `main` in the V2 directory and `sensor` in the V1 directory. Keep one Sensor powered in range. Main should log `Found forearm PHYS_N1`, `Forearm notifications enabled: FE62 and FE66` and a clock reply. Check that `node_rx` and `paired` increase with the phone subscribed. After a Sensor power cycle, check that Main resumes pairing without restarting the app.
+
+Main prefers FE66 phases 3/4. After one second without a first reply, it also tries phases 1/2 for older firmware. Both paths check the Sensor ID, request timestamp and the same 5 ms clock uncertainty limit. A stalled setup (8 s), missing clock replies (5 s) or missing motion packets (10 s) triggers a fresh Sensor connection. If FE62 times out repeatedly, check Sensor IMU acquisition and its notification counters.
+
+### Image size
+
+Both revisions use `-Os` and shared register save/restore routines to reduce flash use. Only Main includes BLE scanning and the GATT client. Sensor advertises and serves motion and clock notifications. NimBLE logs warnings and errors, and application diagnostics stay enabled.
+
+`build_profile.py` checks these settings and prints the application `.bin` size in bytes. If a profile still uses older settings, save any custom menuconfig changes and rebuild that role once with `--clean` in the matching board directory.
+
+### V1 commands
+
 Run from this project directory in the activated shell. In the enclosing
 workspace it is named `firmware/esp_idf`; when this standalone GitHub
 repository is cloned, use the checkout root.

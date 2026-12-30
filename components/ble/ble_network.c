@@ -4,6 +4,7 @@
  */
 
 #include "ble_network.h"
+#include "peer_session.h"
 #include <string.h>
 #include <stdatomic.h>
 #include "tracking.h"
@@ -28,9 +29,10 @@
 static const char *TAG = "BLE_Network";
 
 #define MAX_CONNS 4
+// Only Main initiates a connection and subscribes to a forearm.
+#define PAIRED_MAIN (CONFIG_PHYSIO_COMPAT_ENABLE && CONFIG_IMU_DEVICE_ID == MAIN_DEVICE_ID)
 
-// Add near top with other static state variables:
-static bool s_shutting_down = false;
+static atomic_bool s_shutting_down;
 static bool s_ble_initialized = false;
 
 static ble_stream_stats_t stream_stats;
@@ -52,8 +54,14 @@ static uint16_t s_time_sync_val_handle = 0;
 
 #if CONFIG_PHYSIO_COMPAT_ENABLE
 static uint16_t s_physio_val_handle = 0;
+static struct ble_npl_callout maintenance;
+static void maintain_links(struct ble_npl_event *event);
+#endif
+
+#if PAIRED_MAIN
 static uint16_t s_forearm_conn = BLE_HS_CONN_HANDLE_NONE;
-static bool s_forearm_connecting = false;
+static peer_session_t peer;
+static bool peer_closing;
 static uint16_t s_forearm_svc_start = 0;
 static uint16_t s_forearm_svc_end = 0;
 static uint16_t s_forearm_node_val_handle = 0;
@@ -65,10 +73,7 @@ static double clock_error;
 static int64_t last_mapped;
 static uint16_t sync_handle, node_cccd, sync_cccd;
 static uint16_t node_end;
-static bool peer_ready;
-static struct ble_npl_callout maintenance;
-static void maintain_links(struct ble_npl_event *event);
-static int64_t requested, last_rtt;
+static int64_t last_rtt;
 static unsigned packet_count, rx_count, invalid_peer;
 static atomic_uint stale_count, sync_rejected;
 
@@ -103,7 +108,9 @@ static const ble_uuid128_t s_physio_svc_uuid =
 static const ble_uuid128_t s_physio_chr_uuid =
     BLE_UUID128_INIT(0xa8, 0x26, 0x1b, 0x36, 0x07, 0xea, 0xf5, 0xb7,
                      0x88, 0x46, 0xe1, 0x36, 0x3e, 0x48, 0xb5, 0xbe);
+#endif
 
+#if PAIRED_MAIN
 static void start_forearm_scan(void);
 static int central_event_cb(struct ble_gap_event *event, void *arg);
 #endif
@@ -318,14 +325,12 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
 
 static void start_advertising(void)
 {
+    if (s_shutting_down || ble_gap_adv_active()) return;
+
     struct ble_gap_adv_params adv_params;
     struct ble_hs_adv_fields fields;
     memset(&adv_params, 0, sizeof(adv_params));
     memset(&fields, 0, sizeof(fields));
-
-    if (ble_gap_adv_active()) {
-        ble_gap_adv_stop();
-    }
 
     fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
     char name[32];
@@ -350,6 +355,7 @@ static void start_advertising(void)
     int rc = ble_gap_adv_set_fields(&fields);
     if (rc != 0) {
         ESP_LOGE(TAG, "Failed to set advertising fields: %d", rc);
+        return;
     }
 
 #if CONFIG_PHYSIO_COMPAT_ENABLE
@@ -377,6 +383,7 @@ static void start_advertising(void)
     rc = ble_gap_adv_start(BLE_OWN_ADDR_PUBLIC, NULL, BLE_HS_FOREVER, &adv_params, gap_event_cb, NULL);
     if (rc != 0 && rc != BLE_HS_EALREADY) {
         ESP_LOGE(TAG, "Failed to start advertising: %d", rc);
+        return;
     }
     ESP_LOGI(TAG, "BLE Connectable Advertising active: %s", name);
 }
@@ -389,9 +396,9 @@ static void on_sync(void)
     // Both roles advertise: the Main is discovered by the phone/Python app,
     // and the forearm sensor is discovered by the Main's GATT client.
     start_advertising();
-    if (s_cfg.initial_role == ROLE_MAIN) {
-        start_forearm_scan();
-    }
+#if PAIRED_MAIN
+    start_forearm_scan();
+#endif
 #else
     if (s_cfg.initial_role == ROLE_MAIN) {
         start_advertising();
@@ -399,9 +406,13 @@ static void on_sync(void)
 #endif
 }
 
-#if CONFIG_PHYSIO_COMPAT_ENABLE
-static void clear_forearm_sample(void)
+#if PAIRED_MAIN
+static void reset_forearm(void)
 {
+    peer = (peer_session_t){0};
+    s_forearm_svc_start = s_forearm_svc_end = 0;
+    s_forearm_node_val_handle = node_end = 0;
+    sync_handle = node_cccd = sync_cccd = 0;
     taskENTER_CRITICAL(&s_forearm_mux);
     s_forearm_valid = false;
     history=(sample_history_t){0};
@@ -410,42 +421,48 @@ static void clear_forearm_sample(void)
     fit_valid=false;
     last_mapped=0;
     clock_error=0;
-    requested=0;
-    peer_ready=false;
-    sync_handle=node_cccd=sync_cccd=0;
+    last_rtt=0;
     taskEXIT_CRITICAL(&s_forearm_mux);
+}
+
+static bool current_forearm(uint16_t conn)
+{
+    return !s_shutting_down && !peer_closing && conn == s_forearm_conn;
+}
+
+static void close_forearm(void)
+{
+    // Termination is asynchronous. Ignore in-flight discovery callbacks and
+    // wait for disconnect before starting another connection to this Sensor.
+    int rc = ble_gap_terminate(s_forearm_conn, BLE_ERR_REM_USER_CONN_TERM);
+    if (rc == BLE_HS_ENOTCONN) {
+        s_forearm_conn = BLE_HS_CONN_HANDLE_NONE;
+        peer_closing = false;
+    } else if (rc && rc != BLE_HS_EALREADY) {
+        ESP_LOGW(TAG, "Forearm disconnect failed: %d, will retry", rc);
+    }
 }
 
 static void forearm_link_failed(const char *reason)
 {
     ESP_LOGW(TAG, "Forearm link failed: %s", reason);
-    clear_forearm_sample();
-
-    if (s_forearm_conn != BLE_HS_CONN_HANDLE_NONE) {
-        ble_gap_terminate(s_forearm_conn, BLE_ERR_REM_USER_CONN_TERM);
-    }
-    s_forearm_conn = BLE_HS_CONN_HANDLE_NONE;
-    s_forearm_connecting = false;
-    s_forearm_svc_start = 0;
-    s_forearm_svc_end = 0;
-    s_forearm_node_val_handle = 0;
-
-    if (!s_shutting_down) {
-        start_forearm_scan();
-    }
+    peer_closing = true;
+    reset_forearm();
+    close_forearm();
 }
 
 static int subscribed(uint16_t conn, const struct ble_gatt_error *err, struct ble_gatt_attr *attr, void *arg)
 {
-    if (conn != s_forearm_conn)
+    if (!current_forearm(conn))
         return 0;
     uint8_t enable[] = {1, 0};
-    if (err->status)
+    if (err->status) {
+        ESP_LOGW(TAG, "FE%s subscription failed: %d", arg ? "66" : "62", err->status);
         forearm_link_failed("CCCD write");
-    else if (arg) {
-        taskENTER_CRITICAL(&s_forearm_mux);
-        peer_ready = true;
-        taskEXIT_CRITICAL(&s_forearm_mux);
+    } else if (arg) {
+        peer.subscribed_us = esp_timer_get_time();
+        ESP_LOGI(TAG, "Forearm notifications enabled: FE62 and FE66");
+        ble_npl_callout_reset(&maintenance, ble_npl_time_ms_to_ticks32(1));
     } else if (ble_gattc_write_flat(conn, sync_cccd, enable, 2, subscribed, (void *)1))
         forearm_link_failed("sync subscription");
     return 0;
@@ -454,7 +471,7 @@ static int subscribed(uint16_t conn, const struct ble_gatt_error *err, struct bl
 static int descriptor(uint16_t conn, const struct ble_gatt_error *err, uint16_t chr,
                       const struct ble_gatt_dsc *dsc, void *arg)
 {
-    if (conn != s_forearm_conn)
+    if (!current_forearm(conn))
         return 0;
     if (!err->status && ble_uuid_u16(&dsc->uuid.u) == 0x2902) {
         if (chr == s_forearm_node_val_handle)
@@ -479,7 +496,7 @@ static int on_forearm_chr(uint16_t conn_handle, const struct ble_gatt_error *err
                           const struct ble_gatt_chr *chr, void *arg)
 {
     (void)arg;
-    if (conn_handle != s_forearm_conn) return 0;
+    if (!current_forearm(conn_handle)) return 0;
 
     if (error->status == 0 && chr != NULL) {
         if (s_forearm_node_val_handle && !node_end)
@@ -513,7 +530,7 @@ static int on_forearm_svc(uint16_t conn_handle,
                           void *arg)
 {
     (void)arg;
-    if (conn_handle != s_forearm_conn) return 0;
+    if (!current_forearm(conn_handle)) return 0;
 
     if (error->status == 0 && service != NULL) {
         if (ble_uuid_cmp(&service->uuid.u, &s_svc_uuid.u) == 0) {
@@ -543,7 +560,7 @@ static int on_forearm_svc(uint16_t conn_handle,
 
 static int peer_mtu(uint16_t conn,const struct ble_gatt_error *err,uint16_t mtu,void *arg)
 {
-    if (conn!=s_forearm_conn) return 0;
+    if (!current_forearm(conn)) return 0;
     if (err->status || mtu<sizeof(node_data_packet_t)+3) forearm_link_failed("peer MTU too small");
     else if (ble_gattc_disc_all_svcs(conn,on_forearm_svc,NULL)) forearm_link_failed("service discovery");
     return 0;
@@ -552,6 +569,7 @@ static int peer_mtu(uint16_t conn,const struct ble_gatt_error *err,uint16_t mtu,
 static int central_event_cb(struct ble_gap_event *event, void *arg)
 {
     (void)arg;
+    if (s_shutting_down) return 0;
 
     switch (event->type) {
         case BLE_GAP_EVENT_DISC: {
@@ -561,57 +579,44 @@ static int central_event_cb(struct ble_gap_event *event, void *arg)
                 break;
             }
 
-            char target[16];
-            snprintf(target, sizeof(target), "%s%d", PHYSIO_NODE_NAME_PREFIX,
-                     device_config.peer_id);
-
-            if (fields.name != NULL &&
-                fields.name_len == strlen(target) &&
-                memcmp(fields.name, target, fields.name_len) == 0) {
-                if (s_forearm_connecting) {
+            if (s_forearm_conn == BLE_HS_CONN_HANDLE_NONE && !ble_gap_conn_active() &&
+                peer_name_matches(fields.name, fields.name_len, device_config.peer_id)) {
+                ESP_LOGI(TAG, "Found forearm %s%u RSSI=%d dBm", PHYSIO_NODE_NAME_PREFIX,
+                         device_config.peer_id, event->disc.rssi);
+                int rc = ble_gap_disc_cancel();
+                if (rc && rc != BLE_HS_EALREADY) {
+                    ESP_LOGW(TAG, "Forearm scan cancel failed: %d", rc);
                     break;
                 }
-                ble_gap_disc_cancel();
-                s_forearm_connecting = true;
                 struct ble_gap_conn_params timing = {
                     .scan_itvl = 16, .scan_window = 16, .itvl_min = 6, .itvl_max = 6,
                     .supervision_timeout = 200, .max_ce_len = 6
                 };
-                int rc = ble_gap_connect(BLE_OWN_ADDR_PUBLIC, &event->disc.addr,
-                                         10000, &timing, central_event_cb, NULL);
+                rc = ble_gap_connect(BLE_OWN_ADDR_PUBLIC, &event->disc.addr,
+                                     10000, &timing, central_event_cb, NULL);
                 if (rc != 0) {
-                    s_forearm_connecting = false;
-                    if (rc != BLE_HS_EALREADY) {
-                        ESP_LOGW(TAG, "Forearm connect failed to start: %d", rc);
-                    }
+                    ESP_LOGW(TAG, "Forearm connect failed to start: %d", rc);
                 }
             }
             break;
         }
 
         case BLE_GAP_EVENT_DISC_COMPLETE:
-            if (s_forearm_conn == BLE_HS_CONN_HANDLE_NONE && !s_forearm_connecting) {
-                start_forearm_scan();
-            }
+            start_forearm_scan();
             break;
 
         case BLE_GAP_EVENT_CONNECT:
             if (event->connect.status == 0) {
+                reset_forearm();
                 s_forearm_conn = event->connect.conn_handle;
-                s_forearm_connecting = false;
-                node_end=0;
-                s_forearm_svc_start = 0;
-                s_forearm_svc_end = 0;
-                s_forearm_node_val_handle = 0;
+                peer.connected_us = esp_timer_get_time();
                 ESP_LOGI(TAG, "Forearm sensor connected (conn=%d)", s_forearm_conn);
 
                 int rc = ble_gattc_exchange_mtu(s_forearm_conn,peer_mtu,NULL);
                 if (rc != 0) {
-                    forearm_link_failed("service discovery failed");
+                    forearm_link_failed("MTU exchange failed to start");
                 }
             } else {
-                s_forearm_connecting = false;
-                s_forearm_conn = BLE_HS_CONN_HANDLE_NONE;
                 ESP_LOGW(TAG, "Forearm connection failed: status=%d",
                          event->connect.status);
                 start_forearm_scan();
@@ -621,20 +626,16 @@ static int central_event_cb(struct ble_gap_event *event, void *arg)
         case BLE_GAP_EVENT_DISCONNECT:
             if (event->disconnect.conn.conn_handle == s_forearm_conn) {
                 s_forearm_conn = BLE_HS_CONN_HANDLE_NONE;
-                s_forearm_connecting = false;
-                s_forearm_svc_start = 0;
-                s_forearm_svc_end = 0;
-                s_forearm_node_val_handle = 0;
-                clear_forearm_sample();
-                ESP_LOGW(TAG, "Forearm sensor disconnected; rescanning");
-                if (!s_shutting_down) {
-                    start_forearm_scan();
-                }
+                peer_closing = false;
+                reset_forearm();
+                ESP_LOGW(TAG, "Forearm sensor disconnected, reason=%d, rescanning",
+                         event->disconnect.reason);
+                start_forearm_scan();
             }
             break;
 
         case BLE_GAP_EVENT_NOTIFY_RX:
-            if (event->notify_rx.conn_handle != s_forearm_conn)
+            if (!current_forearm(event->notify_rx.conn_handle) || !event->notify_rx.om)
                 break;
             if (sync_handle && event->notify_rx.attr_handle == sync_handle) {
                 time_sync_packet_t pkt;
@@ -653,9 +654,15 @@ static int central_event_cb(struct ble_gap_event *event, void *arg)
                     taskEXIT_CRITICAL(&s_forearm_mux);
                     break;
                 }
-                if (pkt.sync_phase != 4) break;
+                int64_t t4 = esp_timer_get_time();
+                if (!peer_matches_reply(&peer, &pkt, device_config.peer_id, t4)) break;
+                if (!peer.last_exchange_us) {
+                    ESP_LOGI(TAG, "Forearm clock reply FE66 phase %u", pkt.sync_phase);
+                }
+                peer.last_exchange_us = t4;
+                peer.request_us = 0;
                 taskENTER_CRITICAL(&s_forearm_mux);
-                if (requested && requested == pkt.t1_local_us && pkt.t1_local_us > (uint64_t)model.updated) {
+                if (pkt.t1_local_us > (uint64_t)model.updated) {
                     if (bounds.received && pkt.t2_remote_us < (uint64_t)bounds.node) {
                         model=(clock_model_t){0};
                         history=(sample_history_t){0};
@@ -664,21 +671,19 @@ static int central_event_cb(struct ble_gap_event *event, void *arg)
                         s_forearm_valid=false;
                     }
                     int64_t prior = model.updated;
-                    int64_t t4 = esp_timer_get_time();
-                    last_rtt = t4 - requested - (pkt.t3_remote_us - pkt.t2_remote_us);
-                    tracking_bound_exchange(&bounds, requested, pkt.t2_remote_us, pkt.t3_remote_us, t4);
-                    bool accepted = tracking_sync(&model, requested, pkt.t2_remote_us, pkt.t3_remote_us,
+                    last_rtt = t4 - pkt.t1_local_us - (pkt.t3_remote_us - pkt.t2_remote_us);
+                    tracking_bound_exchange(&bounds, pkt.t1_local_us, pkt.t2_remote_us, pkt.t3_remote_us, t4);
+                    bool accepted = tracking_sync(&model, pkt.t1_local_us, pkt.t2_remote_us, pkt.t3_remote_us,
                                                   t4, CONFIG_PAIR_ERROR_US);
                     if (model.updated != prior)
                         fit_valid = accepted;
                     if (!accepted)
                         sync_rejected++;
-                    requested = 0;
                 }
                 taskEXIT_CRITICAL(&s_forearm_mux);
                 break;
             }
-            if (event->notify_rx.attr_handle == s_forearm_node_val_handle && event->notify_rx.om != NULL) {
+            if (event->notify_rx.attr_handle == s_forearm_node_val_handle) {
                 taskENTER_CRITICAL(&s_forearm_mux);
                 packet_count++;
                 taskEXIT_CRITICAL(&s_forearm_mux);
@@ -688,10 +693,12 @@ static int central_event_cb(struct ble_gap_event *event, void *arg)
                 } u;
                 uint16_t len = 0;
                 int rc = ble_hs_mbuf_to_flat(event->notify_rx.om, u.raw, sizeof(u.raw), &len);
-                if (rc == 0 && len >= sizeof(node_data_packet_t) && u.pkt.magic == PROTOCOL_MAGIC_NODE &&
+                if (rc == 0 && len == sizeof(node_data_packet_t) && u.pkt.magic == PROTOCOL_MAGIC_NODE &&
+                    u.pkt.device_id == device_config.peer_id &&
                     u.pkt.sample_count > 0 && u.pkt.sample_count <= NODE_MAX_BATCH_SAMPLES) {
+                    peer.last_node_us = esp_timer_get_time();
                     taskENTER_CRITICAL(&s_forearm_mux);
-                    if (bounds.received && u.pkt.device_id == device_config.peer_id) {
+                    if (bounds.received) {
                         int64_t base = tracking_extend_us(u.pkt.base_time_us, bounds.node);
                         int64_t receipt = esp_timer_get_time();
                         for (unsigned i = 0; i < u.pkt.sample_count; i++) {
@@ -735,7 +742,7 @@ static void start_forearm_scan(void)
     if (s_shutting_down || !device_config.subscribes_to_node) {
         return;
     }
-    if (s_forearm_conn != BLE_HS_CONN_HANDLE_NONE || s_forearm_connecting) {
+    if (s_forearm_conn != BLE_HS_CONN_HANDLE_NONE || ble_gap_conn_active() || ble_gap_disc_active()) {
         return;
     }
 
@@ -820,7 +827,7 @@ void ble_network_deinit(void)
     for (uint8_t i = 0; i < s_active_conns; i++) {
         ble_gap_terminate(s_conn_handles[i], BLE_ERR_REM_USER_CONN_TERM);
     }
-#if CONFIG_PHYSIO_COMPAT_ENABLE
+#if PAIRED_MAIN
     if (s_forearm_conn != BLE_HS_CONN_HANDLE_NONE) {
         ble_gap_terminate(s_forearm_conn, BLE_ERR_REM_USER_CONN_TERM);
     }
@@ -900,7 +907,7 @@ ble_stream_stats_t ble_network_stream_stats(void)
         result.node_notify |= (subscriptions[i].current & SUB_NODE) != 0;
     }
     taskEXIT_CRITICAL(&clients_lock);
-#if CONFIG_PHYSIO_COMPAT_ENABLE
+#if PAIRED_MAIN
     int64_t now = esp_timer_get_time();
     taskENTER_CRITICAL(&s_forearm_mux);
     result.node_rx = packet_count;
@@ -914,7 +921,7 @@ ble_stream_stats_t ble_network_stream_stats(void)
 
 void ble_network_log_stats(void)
 {
-#if CONFIG_PHYSIO_COMPAT_ENABLE
+#if PAIRED_MAIN
     taskENTER_CRITICAL(&s_forearm_mux);
     unsigned duplicates = history.duplicates, reordered = history.reordered, gaps = history.gaps;
     unsigned received = rx_count, invalid = invalid_peer;
@@ -933,28 +940,44 @@ void ble_network_log_stats(void)
 static void maintain_links(struct ble_npl_event *event)
 {
     if (s_shutting_down) return;
-    bool beacon = s_cfg.initial_role == ROLE_SENSOR && s_active_conns;
-    unsigned period_ms = beacon ? 89 : peer_ready ? 113 : 1000;
+    if (s_active_conns < peripheral_capacity() && !ble_gap_adv_active()) start_advertising();
+#if PAIRED_MAIN
+    unsigned period_ms = peer.subscribed_us ? 113 : 1000;
     ble_npl_callout_reset(&maintenance, ble_npl_time_ms_to_ticks32(period_ms));
-    if (beacon) {
-        time_sync_packet_t p = {.magic = PROTOCOL_MAGIC_SYNC, .sync_phase = 5,
-                                .device_id = s_cfg.device_id, .t3_remote_us = esp_timer_get_time()};
-        notify_subscribers(SUB_SYNC, s_time_sync_val_handle, &p, sizeof(p));
+    if (s_forearm_conn == BLE_HS_CONN_HANDLE_NONE) {
+        start_forearm_scan();
+        return;
     }
-    if (s_active_conns<peripheral_capacity() && !ble_gap_adv_active()) start_advertising();
-    if (!device_config.subscribes_to_node) return;
-    if (!ble_gap_disc_active() && s_forearm_conn==BLE_HS_CONN_HANDLE_NONE) start_forearm_scan();
-    if (!peer_ready) return;
-    requested=esp_timer_get_time();
-    time_sync_packet_t p={.magic=PROTOCOL_MAGIC_SYNC,.sync_phase=3,.device_id=device_config.peer_id,
-                          .t1_local_us=requested};
-    if (ble_gattc_write_flat(s_forearm_conn,sync_handle,&p,sizeof(p),NULL,NULL)) sync_rejected++;
+    if (peer_closing) {
+        close_forearm();
+        return;
+    }
+    int64_t now = esp_timer_get_time();
+    const char *timeout = peer_timeout(&peer, now);
+    if (timeout) {
+        forearm_link_failed(timeout);
+        return;
+    }
+    time_sync_packet_t probe;
+    if (!peer_make_probe(&peer, device_config.peer_id, now, &probe)) return;
+    if (ble_gattc_write_flat(s_forearm_conn, sync_handle, &probe, sizeof(probe), NULL, NULL)) {
+        peer.request_us = 0;
+        sync_rejected++;
+    }
+#else
+    ble_npl_callout_reset(&maintenance, ble_npl_time_ms_to_ticks32(s_active_conns ? 89 : 1000));
+    if (s_active_conns) {
+        time_sync_packet_t beacon = {.magic = PROTOCOL_MAGIC_SYNC, .sync_phase = 5,
+                                     .device_id = s_cfg.device_id, .t3_remote_us = esp_timer_get_time()};
+        notify_subscribers(SUB_SYNC, s_time_sync_val_handle, &beacon, sizeof(beacon));
+    }
+#endif
 }
 #endif
 
 bool ble_network_pair(int64_t upper_us, timed_sample_t *forearm)
 {
-#if CONFIG_PHYSIO_COMPAT_ENABLE
+#if PAIRED_MAIN
     int64_t now = esp_timer_get_time();
     sample_history_t snapshot;
     taskENTER_CRITICAL(&s_forearm_mux);
@@ -977,8 +1000,7 @@ bool ble_network_pair(int64_t upper_us, timed_sample_t *forearm)
 // The current service starts automatically and exposes notifications only.
 esp_err_t ble_network_send_physio_frame(const imu_sample_raw_t *upper, const imu_sample_raw_t *forearm)
 {
-#if CONFIG_PHYSIO_COMPAT_ENABLE
-    if (!device_config.serves_phone) return ESP_ERR_NOT_SUPPORTED;
+#if PAIRED_MAIN
     char payload[PHYSIO_CSV_MAX_LEN];
     int len = tracking_csv(payload, sizeof(payload), *upper, forearm);
     if (len < 0)
