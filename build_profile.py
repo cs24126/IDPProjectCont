@@ -28,6 +28,7 @@ expected = {"IMU_DEVICE_ID": int(args.role == "sensor"), "IDF_TARGET": "esp32c6"
             "PAIR_ERROR_US": 5000, "BT_NIMBLE_ROLE_PERIPHERAL": True, "BT_NIMBLE_GATT_SERVER": True,
             "BT_NIMBLE_ROLE_CENTRAL": args.role == "main", "BT_NIMBLE_ROLE_OBSERVER": args.role == "main",
             "COMPILER_OPTIMIZATION_SIZE": True, "COMPILER_SAVE_RESTORE_LIBCALLS": True,
+            "BT_LE_DFT_TX_POWER_LEVEL_DBM_EFF": 20,
             "BT_NIMBLE_LOG_LEVEL_WARNING": True,
             "CHARGER_STATUS_GPIO": 2,
             "LED_COMMON_ANODE": True, "PHYSIO_COMPAT_ENABLE": True, "ESP_CONSOLE_USB_SERIAL_JTAG": True}

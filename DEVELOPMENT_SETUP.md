@@ -2,7 +2,7 @@
 
 Use a single checkout of this directory for both XIAO ESP32-C6 wearables. The two images contain different device IDs. Update both boards together when moving to timestamp-paired streaming.
 
-Both wearable profiles currently select an 80 MHz CPU, +6 dBm default BLE transmit power and a 40 ms orientation period. Main targets the same 40 ms interval for phone notifications. The +6 dBm setting is provisional. Its repeat test showed a prolonged forearm pairing lapse. See the enclosed wearable trials in [the handoff](PROJECT_HANDOFF.md).
+Both profiles use an 80 MHz CPU, +20 dBm default BLE transmit power and a 40 ms orientation period. Main targets the same 40 ms interval for phone notifications. See the [BLE transmit power settings and rebuild instructions](README.md#ble-transmit-power).
 
 ## Environment
 

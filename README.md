@@ -23,13 +23,30 @@ profiles in either project are Main (device ID 0) and Sensor (device ID 1).
 
 Each Main can connect to a Sensor of either revision. Use one active pair at a time. See [mixed hardware setup and diagnostics](DEVELOPMENT_SETUP.md#mixing-hardware-revisions).
 
+## BLE transmit power
+
+Both Main and Sensor now default to **+20 dBm**, up from **+6 dBm**.
+Each profile replaces `CONFIG_BT_LE_DFT_TX_POWER_LEVEL_P6=y` with
+`CONFIG_BT_LE_DFT_TX_POWER_LEVEL_P20=y` in the following files.
+
+| Hardware | Main | Sensor |
+|---|---|---|
+| V1 | [sdkconfig.main.defaults](sdkconfig.main.defaults#L7) | [sdkconfig.sensor.defaults](sdkconfig.sensor.defaults#L7) |
+| V2 | [wearable_rev2/sdkconfig.main.defaults](wearable_rev2/sdkconfig.main.defaults#L7) | [wearable_rev2/sdkconfig.sensor.defaults](wearable_rev2/sdkconfig.sensor.defaults#L7) |
+
+Existing build directories can retain the previous power setting. From the
+folder for your hardware revision, run `python build_profile.py main --clean`
+and `python build_profile.py sensor --clean` to regenerate both profiles.
+The build helpers verify that `BT_LE_DFT_TX_POWER_LEVEL_DBM_EFF` is 20.
+Flash each board with its matching image to apply the change.
+
 ## Original firmware / Version 1 development setup
 
 For two boards wired to the Original pinout, use one checkout of this project
 and build its two role profiles. Update both boards together when changing the
 paired-stream firmware.
 
-Both wearable profiles currently select an 80 MHz CPU, +6 dBm default BLE transmit power and a 40 ms orientation period. Main targets the same 40 ms interval for phone notifications. The +6 dBm setting is provisional. Its repeat test showed a prolonged forearm pairing lapse. See the enclosed wearable trials in [the handoff](PROJECT_HANDOFF.md).
+Both profiles use an 80 MHz CPU and a 40 ms orientation period (25 Hz). Main targets the same 40 ms interval for phone notifications.
 
 ## Environment
 
