@@ -8,6 +8,7 @@
 
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "freertos/queue.h"
@@ -370,6 +371,19 @@ void app_main(void)
 
     // 1. Initialize NVS
     ESP_LOGI(TAG, "Reset reason %d", esp_reset_reason());
+    // XIAO ESP32-C6 RF switch: active-low enable, LOW selects the ceramic antenna.
+    const gpio_num_t rf_enable = GPIO_NUM_3;
+    const gpio_num_t antenna_select = GPIO_NUM_14;
+    ESP_ERROR_CHECK(gpio_set_level(rf_enable, 0));
+    ESP_ERROR_CHECK(gpio_set_level(antenna_select, 0));
+    const gpio_config_t rf_pins = {
+        .pin_bit_mask = (1ULL << rf_enable) | (1ULL << antenna_select),
+        .mode = GPIO_MODE_OUTPUT,
+    };
+    ESP_ERROR_CHECK(gpio_config(&rf_pins));
+    ESP_LOGI(TAG, "XIAO onboard antenna selected, BLE default TX %d dBm",
+             CONFIG_BT_LE_DFT_TX_POWER_LEVEL_DBM_EFF);
+
     esp_err_t ret = nvs_flash_init();
     if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_ERROR_CHECK(nvs_flash_erase());

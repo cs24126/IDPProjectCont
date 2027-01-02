@@ -36,6 +36,19 @@ The build helper reports the application size in bytes. See [image size and olde
 | Green LED (active low) | 17 | D7 |
 | Battery divider (ADC1 channel 1) | 1 | D1 |
 | Maintained power switch (LOW sleeps, HIGH wakes) | 0 | D0 |
+| RF switch enable (LOW) | 3 | Onboard |
+| Ceramic antenna selection (LOW) | 14 | Onboard |
+
+Both V2 roles drive GPIO3 and GPIO14 low before BLE starts to select the
+[XIAO onboard antenna](https://wiki.seeedstudio.com/xiao_esp32c6_getting_started/).
+The boot log reports the configured BLE transmit power. During movement,
+compare the once-per-second RSSI readings on Main (`link=forearm` and
+`link=client`) with Sensor's `link=main`. The client handle identifies the
+receiver when more than one client is connected.
+
+If `node_rx` slows and then catches up while `unpaired` increases, check for
+late forearm packets. A BLE disconnect has its own log entry with a reason
+code. A fresh boot banner or a decreasing uptime indicates a restart.
 
 Before flashing, verify the revision 2 wiring with USB and battery disconnected:
 

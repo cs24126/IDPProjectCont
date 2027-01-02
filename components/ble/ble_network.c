@@ -937,9 +937,29 @@ void ble_network_log_stats(void)
 }
 
 #if CONFIG_PHYSIO_COMPAT_ENABLE
+static void log_link_rssi(const char *link, uint16_t handle)
+{
+    int8_t rssi;
+    // HCI Read RSSI returns 127 when the controller has no measurement.
+    if (ble_gap_conn_rssi(handle, &rssi) == 0 && rssi != 127)
+        ESP_LOGI(TAG, "RSSI link=%s conn=%u dBm=%d", link, handle, rssi);
+}
+
 static void maintain_links(struct ble_npl_event *event)
 {
     if (s_shutting_down) return;
+    // Read handles on the host task, before timestamping any clock probes.
+    static int64_t next_rssi_us;
+    int64_t now_us = esp_timer_get_time();
+    if (now_us >= next_rssi_us) {
+        next_rssi_us = now_us + 1000000;
+#if PAIRED_MAIN
+        if (s_forearm_conn != BLE_HS_CONN_HANDLE_NONE && !peer_closing)
+            log_link_rssi("forearm", s_forearm_conn);
+#endif
+        for (unsigned i = 0; i < s_active_conns; i++)
+            log_link_rssi(PAIRED_MAIN ? "client" : "main", s_conn_handles[i]);
+    }
     if (s_active_conns < peripheral_capacity() && !ble_gap_adv_active()) start_advertising();
 #if PAIRED_MAIN
     unsigned period_ms = peer.subscribed_us ? 113 : 1000;
