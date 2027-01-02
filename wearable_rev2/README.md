@@ -11,9 +11,9 @@ Both V2 roles compile the [shared BLE implementation](../components/ble/ble_netw
 Revision 2 keeps the paired ESP32-C6 Main/Sensor BLE design and `Physio_A`
 phone-facing service, but targets the wearable revision 2 wiring. Its profiles
 select 25 Hz orientation reports, a 40 ms phone notification interval, 80 MHz
-CPU, +20 dBm BLE transmit power, common-anode LEDs, and USB Serial/JTAG.
+CPU, +6 dBm BLE transmit power, common-anode LEDs, and USB Serial/JTAG.
 
-The BLE default increased from +6 dBm to +20 dBm in
+The BLE default decreased from +20 dBm to +6 dBm in
 [`sdkconfig.main.defaults`](sdkconfig.main.defaults#L7) and
 [`sdkconfig.sensor.defaults`](sdkconfig.sensor.defaults#L7).
 Use the [clean rebuild instructions](../README.md#ble-transmit-power) from this directory.

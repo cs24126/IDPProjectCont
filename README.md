@@ -25,9 +25,9 @@ Each Main can connect to a Sensor of either revision. Use one active pair at a t
 
 ## BLE transmit power
 
-Both Main and Sensor now default to **+20 dBm**, up from **+6 dBm**.
-Each profile replaces `CONFIG_BT_LE_DFT_TX_POWER_LEVEL_P6=y` with
-`CONFIG_BT_LE_DFT_TX_POWER_LEVEL_P20=y` in the following files.
+V2 Main and Sensor now default to **+6 dBm**, down from **+20 dBm**.
+Both V2 profiles replace `CONFIG_BT_LE_DFT_TX_POWER_LEVEL_P20=y` with
+`CONFIG_BT_LE_DFT_TX_POWER_LEVEL_P6=y`. V1 uses **+20 dBm**.
 
 | Hardware | Main | Sensor |
 |---|---|---|
@@ -37,7 +37,7 @@ Each profile replaces `CONFIG_BT_LE_DFT_TX_POWER_LEVEL_P6=y` with
 Existing build directories can retain the previous power setting. From the
 folder for your hardware revision, run `python build_profile.py main --clean`
 and `python build_profile.py sensor --clean` to regenerate both profiles.
-The build helpers verify that `BT_LE_DFT_TX_POWER_LEVEL_DBM_EFF` is 20.
+The build helpers verify that `BT_LE_DFT_TX_POWER_LEVEL_DBM_EFF` is 20 for V1 and 6 for V2.
 Flash each board with its matching image to apply the change.
 
 ## Original firmware / Version 1 development setup
